@@ -8,6 +8,7 @@ import sys
 import random
 import time
 import json
+import csv
 import dmc2gym
 import copy
 
@@ -17,6 +18,8 @@ from video import VideoRecorder
 
 from curl_sac import CurlSacAgent
 from torchvision import transforms
+
+TIMING_INTERVAL = 100  # decisions between timing.csv rows
 
 
 def parse_args():
@@ -76,6 +79,15 @@ def parse_args():
     parser.add_argument('--log_interval', default=100, type=int)
     parser.add_argument('--device', choices=['auto', 'cuda', 'cpu'], default='auto')
     parser.add_argument('--num_threads', default=4, type=int)
+    # pilot timing (all off by default; defaults keep the original behaviour)
+    parser.add_argument('--disable_contrastive', default=False, action='store_true',
+                        help='matched ablation: skip only the contrastive (CPC) update')
+    parser.add_argument('--timing_log', default=False, action='store_true',
+                        help='write <work_dir>/timing.csv every %d decisions' % TIMING_INTERVAL)
+    parser.add_argument('--no_periodic_eval', default=False, action='store_true',
+                        help='skip in-loop evaluations (including step 0)')
+    parser.add_argument('--no_final_eval', default=False, action='store_true',
+                        help='skip the evaluation after the last decision (checkpoint is still saved)')
     args = parser.parse_args()
     return args
 
@@ -146,8 +158,8 @@ def make_agent(obs_shape, action_shape, args, device):
             num_filters=args.num_filters,
             log_interval=args.log_interval,
             detach_encoder=args.detach_encoder,
-            curl_latent_dim=args.curl_latent_dim
-
+            curl_latent_dim=args.curl_latent_dim,
+            disable_contrastive=getattr(args, 'disable_contrastive', False)
         )
     else:
         assert 'agent is not supported: %s' % args.agent
@@ -244,20 +256,43 @@ def main():
 
     L = Logger(args.work_dir, use_tb=args.save_tb)
 
+    # Timing log (only with --timing_log). Each row is the wall time at which
+    # `decision` decisions are complete; `phase` names what starts at that row.
+    timing_file, timing_writer = None, None
+    if args.timing_log:
+        timing_file = open(os.path.join(args.work_dir, 'timing.csv'), 'w', newline='')
+        timing_writer = csv.writer(timing_file)
+        timing_writer.writerow(['decision', 'wall_time_s', 'phase'])
+    timing_t0 = time.perf_counter()
+
+    def mark(decision, phase):
+        if timing_writer is None:
+            return
+        if device.type == 'cuda':
+            torch.cuda.synchronize()  # count queued GPU work in the interval it belongs to
+        timing_writer.writerow([decision, '%.6f' % (time.perf_counter() - timing_t0), phase])
+        timing_file.flush()
+
     episode, episode_reward, done = 0, 0, True
     start_time = time.time()
 
     for step in range(args.num_train_steps):
         # evaluate agent periodically
 
-        if step % args.eval_freq == 0:
+        if step % args.eval_freq == 0 and not args.no_periodic_eval:
             L.log('eval/episode', episode, step)
+            mark(step, 'eval_start')
             evaluate(eval_env, agent, video, args.num_eval_episodes, L, step,args)
+            mark(step, 'eval_end')
             if args.save_model:
                 agent.save(model_dir, step)
                 agent.save_curl(model_dir, step)
+                mark(step, 'checkpoint_end')
             if args.save_buffer:
                 replay_buffer.save(buffer_dir)
+
+        if step % TIMING_INTERVAL == 0:
+            mark(step, 'warmup' if step < args.init_steps else 'train')
 
         if done:
             if step > 0:
@@ -303,10 +338,17 @@ def main():
 
     # range(N) ends at N-1; explicitly evaluate and save the completed budget.
     final_step = args.num_train_steps
-    evaluate(eval_env, agent, video, args.num_eval_episodes, L, final_step, args)
+    mark(final_step, 'train_end')
+    if not args.no_final_eval:
+        mark(final_step, 'eval_start')
+        evaluate(eval_env, agent, video, args.num_eval_episodes, L, final_step, args)
+        mark(final_step, 'eval_end')
     if args.save_model:
         agent.save(model_dir, final_step)
         agent.save_curl(model_dir, final_step)
+        mark(final_step, 'checkpoint_end')
+    if timing_file is not None:
+        timing_file.close()
     L.dump(final_step)
     if L._sw is not None:
         L._sw.close()

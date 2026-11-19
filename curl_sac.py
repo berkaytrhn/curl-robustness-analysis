@@ -257,7 +257,8 @@ class CurlSacAgent(object):
         cpc_update_freq=1,
         log_interval=100,
         detach_encoder=False,
-        curl_latent_dim=128
+        curl_latent_dim=128,
+        disable_contrastive=False
     ):
         self.device = device
         self.discount = discount
@@ -271,6 +272,9 @@ class CurlSacAgent(object):
         self.curl_latent_dim = curl_latent_dim
         self.detach_encoder = detach_encoder
         self.encoder_type = encoder_type
+        # Matched ablation: skip only the CPC update; sampling, crops, encoder,
+        # critic, actor and target updates are unchanged.
+        self.disable_contrastive = disable_contrastive
 
         self.actor = Actor(
             obs_shape, action_shape, hidden_dim, encoder_type,
@@ -460,7 +464,8 @@ class CurlSacAgent(object):
                 self.encoder_tau
             )
         
-        if step % self.cpc_update_freq == 0 and self.encoder_type == 'pixel':
+        if (step % self.cpc_update_freq == 0 and self.encoder_type == 'pixel'
+                and not self.disable_contrastive):
             obs_anchor, obs_pos = cpc_kwargs["obs_anchor"], cpc_kwargs["obs_pos"]
             self.update_cpc(obs_anchor, obs_pos,cpc_kwargs, L, step)
 
