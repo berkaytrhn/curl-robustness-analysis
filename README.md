@@ -4,6 +4,41 @@ This repository is the official implementation of [CURL](https://mishalaskin.git
 
 ## Installation 
 
+### Verified Windows setup for this fork
+
+Use the project-local Python 3.11 environment and pinned dependencies on Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
+powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
+```
+
+The setup puts packages in `.venv` and large temporary downloads in `.tmp` and
+`.cache` on the repository drive. The verifier requires CUDA and exercises pixel
+rendering, learning updates, evaluation, logging, video and checkpoint reload on
+Cartpole Swingup, Finger Spin and Walker Walk. It does not run the full study.
+
+For a pilot and then a full configured run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/train.ps1 -Domain cartpole -Seed 1 -Steps 10000 -ReplayCapacity 10000
+powershell -ExecutionPolicy Bypass -File scripts/train.ps1 -Domain cartpole -Seed 1
+```
+
+The full launcher's budget is **500,000 agent decisions after action repeat**;
+evaluation runs for 10 episodes every 10,000 decisions and at the final step.
+The launcher uses replay capacity **10,000** for this 16 GiB RAM machine. The
+upstream capacity of 100,000 needs about **16.76 GiB of host RAM for pixels
+alone**, in addition to other memory. Start one process at a time. This reduced
+replay capacity changes the experiment and must be reported.
+
+See [the setup and proposal guide](docs/proposal_response.md) for the protocol,
+CUDA/toolkit explanation and limitations, and `docs/verification.json` for the
+latest successful execution evidence. Corruption evaluation and the matched
+ablation remain future experiment work.
+
+### Historical upstream setup
+
 All of the dependencies are in the `conda_env.yml` file. They can be installed manually or with the following command:
 
 ```

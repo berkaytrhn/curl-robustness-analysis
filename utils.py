@@ -48,10 +48,7 @@ def module_hash(module):
 
 
 def make_dir(dir_path):
-    try:
-        os.mkdir(dir_path)
-    except OSError:
-        pass
+    os.makedirs(dir_path, exist_ok=True)
     return dir_path
 
 
@@ -206,7 +203,7 @@ class FrameStack(gym.Wrapper):
         shp = env.observation_space.shape
         self.observation_space = gym.spaces.Box(
             low=0,
-            high=1,
+            high=255,
             shape=((shp[0] * k,) + shp[1:]),
             dtype=env.observation_space.dtype
         )

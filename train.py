@@ -74,6 +74,8 @@ def parse_args():
     parser.add_argument('--detach_encoder', default=False, action='store_true')
 
     parser.add_argument('--log_interval', default=100, type=int)
+    parser.add_argument('--device', choices=['auto', 'cuda', 'cpu'], default='auto')
+    parser.add_argument('--num_threads', default=4, type=int)
     args = parser.parse_args()
     return args
 
@@ -151,7 +153,13 @@ def make_agent(obs_shape, action_shape, args, device):
         assert 'agent is not supported: %s' % args.agent
 
 def main():
+    run_start_time = time.time()
     args = parse_args()
+    torch.set_num_threads(args.num_threads)
+    if args.num_train_steps <= 0 or args.eval_freq <= 0 or args.num_eval_episodes <= 0:
+        raise ValueError('Training steps, evaluation frequency and episode count must be positive')
+    if args.init_steps < 1 or args.replay_buffer_capacity < 1:
+        raise ValueError('Warmup and replay capacity must be positive')
     if args.seed == -1: 
         args.__dict__["seed"] = np.random.randint(1,1000000)
     utils.set_seed_everywhere(args.seed)
@@ -168,9 +176,19 @@ def main():
  
     env.seed(args.seed)
 
+    # Evaluation must not reset or advance the training environment mid-episode.
+    eval_env = dmc2gym.make(
+        domain_name=args.domain_name, task_name=args.task_name,
+        seed=args.seed + 10000, visualize_reward=False,
+        from_pixels=(args.encoder_type == 'pixel'),
+        height=args.pre_transform_image_size, width=args.pre_transform_image_size,
+        frame_skip=args.action_repeat,
+    )
+
     # stack several consecutive frames together
     if args.encoder_type == 'pixel':
         env = utils.FrameStack(env, k=args.frame_stack)
+        eval_env = utils.FrameStack(eval_env, k=args.frame_stack)
     
     # make directory
     ts = time.gmtime() 
@@ -190,7 +208,14 @@ def main():
     with open(os.path.join(args.work_dir, 'args.json'), 'w') as f:
         json.dump(vars(args), f, sort_keys=True, indent=4)
 
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    if args.device == 'cuda' and not torch.cuda.is_available():
+        raise RuntimeError('CUDA was requested but is unavailable')
+    device = torch.device(('cuda' if torch.cuda.is_available() else 'cpu')
+                          if args.device == 'auto' else args.device)
+    print('Device: %s; PyTorch: %s; CUDA runtime: %s' %
+          (device, torch.__version__, torch.version.cuda), flush=True)
+    if device.type == 'cuda':
+        print('GPU: ' + torch.cuda.get_device_name(0), flush=True)
 
     action_shape = env.action_space.shape
 
@@ -227,8 +252,9 @@ def main():
 
         if step % args.eval_freq == 0:
             L.log('eval/episode', episode, step)
-            evaluate(env, agent, video, args.num_eval_episodes, L, step,args)
+            evaluate(eval_env, agent, video, args.num_eval_episodes, L, step,args)
             if args.save_model:
+                agent.save(model_dir, step)
                 agent.save_curl(model_dir, step)
             if args.save_buffer:
                 replay_buffer.save(buffer_dir)
@@ -274,6 +300,26 @@ def main():
 
         obs = next_obs
         episode_step += 1
+
+    # range(N) ends at N-1; explicitly evaluate and save the completed budget.
+    final_step = args.num_train_steps
+    evaluate(eval_env, agent, video, args.num_eval_episodes, L, final_step, args)
+    if args.save_model:
+        agent.save(model_dir, final_step)
+        agent.save_curl(model_dir, final_step)
+    L.dump(final_step)
+    if L._sw is not None:
+        L._sw.close()
+    summary = dict(completed=True, training_steps=final_step,
+                   gradient_updates=max(0, final_step - args.init_steps),
+                   device=str(device), torch_version=torch.__version__,
+                   cuda_runtime=torch.version.cuda,
+                   elapsed_seconds=time.time() - run_start_time)
+    with open(os.path.join(args.work_dir, 'execution_summary.json'), 'w') as f:
+        json.dump(summary, f, indent=2)
+    env.close()
+    eval_env.close()
+    print('Completed: ' + json.dumps(summary), flush=True)
 
 
 if __name__ == '__main__':

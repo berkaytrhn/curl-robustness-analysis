@@ -5,3 +5,8 @@ __pycache__/
 scripts/run_*.sh
 test*
 *frame2state*
+.venv/
+.cache/
+.tmp/
+runs/
+docs/rendered/
