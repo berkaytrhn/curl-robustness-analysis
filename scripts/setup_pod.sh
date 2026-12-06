@@ -17,8 +17,8 @@ fi
 echo "== 2/5 Python 3.11 virtual environment in .venv"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if ! command -v uv >/dev/null 2>&1; then
-  python3 -m pip install --quiet --user uv 2>/dev/null \
-    || python3 -m pip install --quiet --break-system-packages uv 2>/dev/null \
+  python3 -m pip install --user uv 2>/dev/null \
+    || python3 -m pip install --break-system-packages uv 2>/dev/null \
     || curl -LsSf https://astral.sh/uv/install.sh | sh
 fi
 rm -rf .venv
@@ -26,11 +26,11 @@ uv venv --python 3.11 --seed .venv      # --seed puts pip inside the venv; uv fe
 PY=.venv/bin/python
 
 echo "== 3/5 gym 0.21.0 (needs old pip/setuptools/wheel to build)"
-$PY -m pip install --quiet "pip<24.1" "setuptools==65.5.0" "wheel==0.38.4"
-$PY -m pip install --quiet --no-build-isolation gym==0.21.0
+$PY -m pip install "pip<24.1" "setuptools==65.5.0" "wheel==0.38.4"
+$PY -m pip install --no-build-isolation gym==0.21.0
 
 echo "== 4/5 everything else, pinned to the pilot machine's pip freeze"
-$PY -m pip install --quiet --no-deps --extra-index-url https://download.pytorch.org/whl/cu124 \
+$PY -m pip install --no-deps --extra-index-url https://download.pytorch.org/whl/cu124 \
     -r requirements-linux-lock.txt
 $PY -m pip check || true   # gym 0.21 declares optional extras pip may complain about; read the output
 
