@@ -11,3 +11,8 @@ test*
 runs/
 docs/rendered/
 **/remote
+sync/
+results/
+*.pt
+*.mp4
+events.out.tfevents.*
